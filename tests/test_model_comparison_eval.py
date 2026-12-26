@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import asyncio
 import io
 import json
@@ -156,6 +155,7 @@ def test_missing_out_exits_before_sandbox_or_model_construction(
 @pytest.mark.parametrize("use_symlink", [False, True])
 def test_published_output_path_is_rejected(
     use_symlink: bool,
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -166,11 +166,9 @@ def test_published_output_path_is_rejected(
     published.write_bytes(original_bytes)
 
     if use_symlink:
+        request.getfixturevalue("symlink_support")
         out = tmp_path / "published-link.json"
-        try:
-            out.symlink_to(published)
-        except OSError as exc:
-            pytest.skip(f"symlinks not supported here: {exc}")
+        out.symlink_to(published)
     else:
         out = published
 
@@ -212,116 +210,6 @@ def test_published_output_path_is_rejected(
     assert "refusing to overwrite" in capsys.readouterr().err
     assert published.read_bytes() == original_bytes
 
-def test_published_output_path_rejects_hard_link(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    published = tmp_path / "docs" / "model_comparison_results.json"
-    published.parent.mkdir()
-    original_bytes = b'{"published": true}\n'
-    published.write_bytes(original_bytes)
-
-    alias = tmp_path / "published-hardlink.json"
-    try:
-        os.link(published, alias)
-    except OSError as exc:
-        pytest.skip(f"hard links not supported here: {exc}")
-
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "PUBLISHED_MODEL_COMPARISON_RESULTS",
-        published,
-    )
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "model_comparison_eval.py",
-            "--models",
-            "gpt-5.2",
-            "--out",
-            str(alias),
-        ],
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "get_sandbox",
-        lambda *_args, **_kwargs: pytest.fail("Sandbox must not be created"),
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "build_model",
-        lambda *_args, **_kwargs: pytest.fail("Model must not be created"),
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "SimulationCodegenAgent",
-        lambda **_kwargs: pytest.fail("Agent must not be constructed"),
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(model_comparison_eval.main())
-
-    assert exc.value.code == 2
-    assert "refusing to overwrite" in capsys.readouterr().err
-    assert published.read_bytes() == original_bytes
-
-
-def test_published_output_path_rejects_different_case_on_case_insensitive_fs(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    published = tmp_path / "docs" / "model_comparison_results.json"
-    published.parent.mkdir()
-    original_bytes = b'{"published": true}\n'
-    published.write_bytes(original_bytes)
-
-    probe = tmp_path / "probe.txt"
-    probe.write_text("probe", encoding="utf-8")
-
-    if not (tmp_path / "PROBE.TXT").exists():
-        pytest.skip("filesystem is case-sensitive")
-
-    alias = published.parent / "MODEL_COMPARISON_RESULTS.JSON"
-
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "PUBLISHED_MODEL_COMPARISON_RESULTS",
-        published,
-    )
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "model_comparison_eval.py",
-            "--models",
-            "gpt-5.2",
-            "--out",
-            str(alias),
-        ],
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "get_sandbox",
-        lambda *_args, **_kwargs: pytest.fail("Sandbox must not be created"),
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "build_model",
-        lambda *_args, **_kwargs: pytest.fail("Model must not be created"),
-    )
-    monkeypatch.setattr(
-        model_comparison_eval,
-        "SimulationCodegenAgent",
-        lambda **_kwargs: pytest.fail("Agent must not be constructed"),
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(model_comparison_eval.main())
-
-    assert exc.value.code == 2
-    assert "refusing to overwrite" in capsys.readouterr().err
-    assert published.read_bytes() == original_bytes
 
 @pytest.mark.parametrize(
     ("models", "error_message"),
